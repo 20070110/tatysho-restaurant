@@ -16,6 +16,9 @@ export default function Admin() {
   const [tab, setTab] = useState("bookings");
   const [bookings, setBookings] = useState([]);
   const [menu, setMenu] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [about, setAbout] = useState({ title: "", paragraph1: "", paragraph2: "" });
+  const [newReview, setNewReview] = useState({ author: "", text: "", rating: 5 });
   const [editing, setEditing] = useState(null); // item id
   const [draft, setDraft] = useState(EmptyItem);
   const [showNew, setShowNew] = useState(false);
@@ -99,6 +102,8 @@ export default function Admin() {
           <div className="mt-8 flex gap-2 border border-gold-faint p-1 w-fit">
             <button onClick={() => setTab("bookings")} data-testid="admin-tab-bookings" className={`px-5 py-2 text-[11px] uppercase tracking-[0.22em] ${tab === "bookings" ? "bg-brand-gold text-brand-bg" : "text-brand-ink2"}`}>Заявки ({bookings.length})</button>
             <button onClick={() => setTab("menu")} data-testid="admin-tab-menu" className={`px-5 py-2 text-[11px] uppercase tracking-[0.22em] ${tab === "menu" ? "bg-brand-gold text-brand-bg" : "text-brand-ink2"}`}>Меню ({menu.length})</button>
+            <button onClick={() => setTab("reviews")} data-testid="admin-tab-reviews" className={`px-5 py-2 text-[11px] uppercase tracking-[0.22em] ${tab === "reviews" ? "bg-brand-gold text-brand-bg" : "text-brand-ink2"}`}>Відгуки ({reviews.length})</button>
+            <button onClick={() => setTab("about")} data-testid="admin-tab-about" className={`px-5 py-2 text-[11px] uppercase tracking-[0.22em] ${tab === "about" ? "bg-brand-gold text-brand-bg" : "text-brand-ink2"}`}>Про нас</button>
           </div>
 
           {tab === "bookings" && (
@@ -220,6 +225,52 @@ export default function Admin() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            </div>
+          )}
+          {tab === "reviews" && (
+            <div className="mt-8" data-testid="admin-reviews">
+              <h2 className="font-serif text-2xl text-brand-ink mb-4">Відгуки гостей</h2>
+              <div className="border border-brand-gold p-5 grid md:grid-cols-12 gap-3 mb-6" data-testid="admin-new-review">
+                <input placeholder="Автор" value={newReview.author} onChange={(e) => setNewReview({ ...newReview, author: e.target.value })} className="md:col-span-3 bg-brand-bg2 border border-gold-faint px-3 py-2 text-sm text-brand-ink outline-none" />
+                <input placeholder="Текст відгуку" value={newReview.text} onChange={(e) => setNewReview({ ...newReview, text: e.target.value })} className="md:col-span-6 bg-brand-bg2 border border-gold-faint px-3 py-2 text-sm text-brand-ink outline-none" />
+                <input type="number" min="1" max="5" step="0.5" placeholder="Рейтинг" value={newReview.rating} onChange={(e) => setNewReview({ ...newReview, rating: e.target.value })} className="md:col-span-2 bg-brand-bg2 border border-gold-faint px-3 py-2 text-sm text-brand-ink outline-none" />
+                <button onClick={addReview} data-testid="admin-add-review" className="md:col-span-1 px-3 py-2 bg-brand-gold text-brand-bg text-xs uppercase tracking-[0.2em]"><Plus size={14} /></button>
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                {reviews.map(r => (
+                  <div key={r.id} className="border border-gold-faint p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <div className="font-serif text-lg text-brand-ink">{r.author}</div>
+                        <div className="text-[11px] uppercase tracking-[0.22em] text-brand-gold">★ {r.rating}</div>
+                      </div>
+                      <button onClick={() => deleteReview(r.id)} data-testid={`review-delete-${r.id}`} className="text-brand-ink2 hover:text-red-400"><Trash2 size={16} /></button>
+                    </div>
+                    <p className="mt-3 text-sm text-brand-ink2 leading-relaxed">{r.text}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === "about" && (
+            <div className="mt-8 max-w-3xl" data-testid="admin-about">
+              <h2 className="font-serif text-2xl text-brand-ink mb-4">Текст «Про ресторан»</h2>
+              <div className="space-y-4">
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-brand-ink2/70">Заголовок</span>
+                  <input value={about.title} onChange={(e) => setAbout({ ...about, title: e.target.value })} data-testid="about-title" className="mt-2 w-full bg-brand-bg2 border border-gold-faint focus:border-brand-gold px-3 py-2 text-brand-ink outline-none" />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-brand-ink2/70">Перший абзац</span>
+                  <textarea rows="4" value={about.paragraph1} onChange={(e) => setAbout({ ...about, paragraph1: e.target.value })} data-testid="about-p1" className="mt-2 w-full bg-brand-bg2 border border-gold-faint focus:border-brand-gold px-3 py-2 text-brand-ink outline-none resize-none" />
+                </label>
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-brand-ink2/70">Другий абзац</span>
+                  <textarea rows="3" value={about.paragraph2} onChange={(e) => setAbout({ ...about, paragraph2: e.target.value })} data-testid="about-p2" className="mt-2 w-full bg-brand-bg2 border border-gold-faint focus:border-brand-gold px-3 py-2 text-brand-ink outline-none resize-none" />
+                </label>
+                <button onClick={saveAbout} data-testid="about-save" className="inline-flex items-center gap-2 px-6 py-3 bg-brand-gold text-brand-bg text-xs uppercase tracking-[0.25em]"><Save size={14} /> Зберегти</button>
               </div>
             </div>
           )}

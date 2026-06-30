@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { NavLink, Link } from "react-router-dom";
 import { Menu as MenuIcon, X } from "lucide-react";
+import { Logo } from "./Logo";
 
 const links = [
   { to: "/", label: "Головна" },
@@ -15,10 +16,7 @@ export const Navbar = () => {
   return (
     <header className="fixed top-0 left-0 right-0 z-50 backdrop-blur-md bg-brand-bg/70 border-b border-gold-faint">
       <div className="max-w-7xl mx-auto px-6 md:px-12 h-20 flex items-center justify-between">
-        <Link to="/" data-testid="navbar-logo" className="flex items-baseline gap-2 group">
-          <span className="font-serif text-2xl tracking-tight text-brand-ink">ТА ТИ ШО</span>
-          <span className="text-[10px] uppercase tracking-[0.25em] text-brand-gold hidden sm:inline">Ресторан</span>
-        </Link>
+        <Logo size="md" />
         <nav className="hidden md:flex items-center gap-8">
           {links.map((l) => (
             <NavLink

@@ -1,17 +1,16 @@
 import React from "react";
 import { Link } from "react-router-dom";
 import { Instagram, Phone, Mail, MapPin, Clock } from "lucide-react";
-import { VyshyvankaBand } from "./Ornaments";
+import { Logo, DiamondRibbon } from "./Logo";
 
 export const Footer = () => (
   <footer className="relative mt-32 border-t border-gold-faint bg-brand-bg2" data-testid="site-footer">
-    <div className="text-brand-gold/30 overflow-hidden">
-      <VyshyvankaBand className="w-full h-6" />
+    <div className="text-brand-gold/40 overflow-hidden flex justify-center py-4">
+      <DiamondRibbon className="w-64 h-3" count={11} />
     </div>
-    <div className="max-w-7xl mx-auto px-6 md:px-12 py-16 grid md:grid-cols-3 gap-12">
+    <div className="max-w-7xl mx-auto px-6 md:px-12 py-12 grid md:grid-cols-3 gap-12">
       <div>
-        <div className="font-serif text-3xl text-brand-ink">ТА ТИ ШО</div>
-        <div className="mt-2 text-xs uppercase tracking-[0.25em] text-brand-gold">Ресторан · Білогородка</div>
+        <Logo size="md" showTagline={true} />
         <p className="mt-6 text-sm text-brand-ink2 leading-relaxed max-w-xs">
           Смачна українська та європейська кухня в самому серці Білогородки.
         </p>

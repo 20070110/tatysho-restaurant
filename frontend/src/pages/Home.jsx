@@ -1,8 +1,10 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, Sparkles } from "lucide-react";
 import { SiteLayout } from "../components/SiteLayout";
 import { VyshyvankaMandala, VyshyvankaBand, GoldDivider } from "../components/Ornaments";
+import { HeroLogo, DiamondRibbon } from "../components/Logo";
+import { api } from "../lib/api";
 
 const features = [
   { num: "01", title: "Затишна атмосфера", text: "Камерний інтер'єр, теплий світ і простір для розмов, що тривають довго." },
@@ -15,6 +17,16 @@ const services = [
 ];
 
 export default function Home() {
+  const [about, setAbout] = useState({
+    title: "Місце, де смак зустрічає традицію.",
+    paragraph1: "ТА ТИ ШО — це місце, де поєднуються традиційні українські рецепти, європейська кухня та сучасна подача. Ми створили простір для сімейного відпочинку, романтичних вечорів, дружніх зустрічей, ділових обідів та святкування важливих подій.",
+    paragraph2: "У нас затишна атмосфера, великі порції, уважний сервіс і страви, які хочеться замовляти знову.",
+  });
+
+  useEffect(() => {
+    api.get("/content/about").then(({ data }) => setAbout(data)).catch(() => {});
+  }, []);
+
   return (
     <SiteLayout>
       {/* HERO */}
@@ -29,9 +41,7 @@ export default function Home() {
               <span className="h-px w-10 bg-brand-gold/60" />
               Білогородка · Київська область
             </div>
-            <h1 className="font-serif font-black text-6xl sm:text-7xl md:text-8xl lg:text-[9rem] leading-[0.92] tracking-tighter">
-              ТА <span className="text-gold-gradient italic font-medium">ТИ</span> ШО
-            </h1>
+            <HeroLogo />
             <p className="mt-10 font-serif italic text-xl md:text-2xl text-brand-ink2 max-w-xl leading-relaxed">
               «Смачна українська та європейська кухня в самому серці Білогородки»
             </p>
@@ -72,18 +82,13 @@ export default function Home() {
               <Sparkles size={14} /> Про ресторан
             </div>
             <h2 className="font-serif text-4xl md:text-5xl lg:text-6xl text-brand-ink leading-[1.05]">
-              Місце, де <span className="italic text-gold-gradient">смак</span> зустрічає <br /> традицію.
+              {about.title}
             </h2>
           </div>
           <div className="lg:col-span-7 space-y-6 text-brand-ink2 leading-relaxed text-lg">
-            <p>
-              <span className="font-serif text-brand-gold">ТА ТИ ШО</span> — це місце, де поєднуються традиційні
-              українські рецепти, європейська кухня та сучасна подача. Ми створили простір для сімейного відпочинку,
-              романтичних вечорів, дружніх зустрічей, ділових обідів та святкування важливих подій.
-            </p>
-            <p>
-              У нас затишна атмосфера, великі порції, уважний сервіс і страви, які хочеться замовляти знову.
-            </p>
+            <p>{about.paragraph1}</p>
+            <p>{about.paragraph2}</p>
+            <DiamondRibbon className="w-32 h-3 mt-4 opacity-80" count={6} />
             <div className="pt-4 flex flex-wrap gap-2">
               {services.map((s) => (
                 <span key={s} className="text-[11px] uppercase tracking-[0.22em] px-3 py-1.5 border border-gold-faint text-brand-ink2/80">

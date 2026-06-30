@@ -1,0 +1,39 @@
+{
+  "summary": "Backend new endpoints (content/about GET+PUT, admin reviews POST+DELETE) and booking email integration all pass. Frontend Home renders new HeroLogo + Navbar Logo + dynamic About content correctly. Admin page CRASHES with ReferenceError when About/Reviews tabs are interacted with because saveAbout/addReview/deleteReview handlers are referenced in JSX but never defined in /app/frontend/src/pages/Admin.jsx.",
+  "tested_scope": ["backend", "frontend", "auth", "integration"],
+  "passed": [
+    "GET /api/content/about -> 200 returns default title/paragraph1/paragraph2",
+    "PUT /api/admin/content/about without auth -> 401",
+    "PUT /api/admin/content/about with admin Bearer token -> 200 and updates content; subsequent GET returns new values",
+    "POST /api/admin/reviews without auth -> 401",
+    "POST /api/admin/reviews with admin auth (using 'author' field) -> 200 creates review with UUID",
+    "DELETE /api/admin/reviews/{id} with admin auth -> 200 {'ok': true}",
+    "POST /api/bookings -> 200 returns booking; backend log shows 'Booking notification sent to melnikdasa39@gmail.com' (Resend non-blocking working)",
+    "GET /api/menu, /api/reviews, /api/auth/me -> 200 (no regression on iteration 1 endpoints)",
+    "Home page: navbar-logo and hero-logo data-testids present, no italic mixing, diamond ribbon + trident render",
+    "Home About section pulls live content from /api/content/about (title and paragraph1 verified in DOM text)",
+    "Admin tabs admin-tab-reviews and admin-tab-about visible after admin login via session_token cookie"
+  ],
+  "failed": [
+    {
+      "area": "frontend / Admin page",
+      "issue": "Uncaught ReferenceError: saveAbout is not defined (also addReview and deleteReview are referenced but missing). Clicking the About tab crashes the Admin page with React error overlay; the about-title/about-p1/about-p2/about-save inputs never mount. Same for Reviews tab interactions (addReview, deleteReview undefined).",
+      "evidence": "/app/frontend/src/pages/Admin.jsx lines 238 (onClick={addReview}), 248 (onClick={() => deleteReview(r.id)}), 273 (onClick={saveAbout}) reference handlers that are not declared anywhere in the file. Browser overlay screenshot: 'saveAbout is not defined ReferenceError'. about-title selector timed out after clicking admin-tab-about.",
+      "priority": "HIGH"
+    },
+    {
+      "area": "backend / docs vs schema mismatch (minor)",
+      "issue": "Review model expects 'author' field but review_request examples and admin form may pass 'name'. POST with 'name' returns 422.",
+      "evidence": "POST /api/admin/reviews with {name,rating,text} -> 422 missing 'author'. With {author,rating,text} -> 200.",
+      "priority": "LOW"
+    }
+  ],
+  "action_items": [
+    "Define the missing handlers in /app/frontend/src/pages/Admin.jsx: saveAbout (PUT /api/admin/content/about with state about), addReview (POST /api/admin/reviews from a new-review form), deleteReview(id) (DELETE /api/admin/reviews/{id}). Also add fetch of /api/content/about into useEffect to populate the about state.",
+    "Ensure admin-new-review input(s) referenced in the spec exist with proper data-testid='admin-new-review' and bind to addReview.",
+    "After fix, re-run admin About save + review create/delete UI flow to confirm Home About section reflects updates after refresh."
+  ],
+  "success_rate": {"backend": "100%", "frontend": "60%"},
+  "retest_needed": true,
+  "full_testing_deferred": true
+}

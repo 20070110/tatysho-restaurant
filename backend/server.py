@@ -5,7 +5,9 @@ from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
 import uuid
+import asyncio
 import httpx
+import resend
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional
@@ -20,6 +22,11 @@ client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
 ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()}
+RESEND_API_KEY = os.environ.get('RESEND_API_KEY', '')
+SENDER_EMAIL = os.environ.get('SENDER_EMAIL', 'onboarding@resend.dev')
+OWNER_EMAIL = os.environ.get('OWNER_EMAIL', '')
+if RESEND_API_KEY:
+    resend.api_key = RESEND_API_KEY
 
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
@@ -261,7 +268,47 @@ async def create_booking(payload: BookingCreate):
     doc = booking.model_dump()
     doc["created_at"] = doc["created_at"].isoformat()
     await db.bookings.insert_one(doc)
+    # Fire-and-forget email notification to owner
+    if RESEND_API_KEY and OWNER_EMAIL:
+        asyncio.create_task(_send_booking_email(booking))
     return booking
+
+
+async def _send_booking_email(b: Booking):
+    try:
+        kind = "Банкет" if b.type == "banquet" else "Столик"
+        rows = [
+            ("Тип заявки", kind),
+            ("Ім'я", b.name),
+            ("Телефон", b.phone),
+            ("Дата", b.date or "—"),
+            ("Час", b.time or "—"),
+            ("Кількість гостей", str(b.guests or "—")),
+            ("Подія", b.event_type or "—"),
+            ("Коментар", b.comment or "—"),
+        ]
+        html = (
+            "<div style=\"font-family:Georgia,serif;background:#0A0808;color:#FDFBF7;padding:32px;\">"
+            "<h2 style=\"color:#D4AF37;margin:0 0 8px;\">ТА ТИ ШО — нова заявка</h2>"
+            f"<p style=\"color:#D4C9C5;margin:0 0 24px;\">{kind} · {b.created_at.strftime('%d.%m.%Y %H:%M')}</p>"
+            "<table style=\"width:100%;border-collapse:collapse;\">"
+            + "".join(
+                f"<tr><td style=\"padding:8px 12px;border-bottom:1px solid rgba(212,175,55,0.2);color:#D4AF37;width:200px;text-transform:uppercase;font-size:12px;letter-spacing:1.5px;\">{k}</td>"
+                f"<td style=\"padding:8px 12px;border-bottom:1px solid rgba(212,175,55,0.2);color:#FDFBF7;\">{v}</td></tr>"
+                for k, v in rows
+            )
+            + "</table></div>"
+        )
+        params = {
+            "from": SENDER_EMAIL,
+            "to": [OWNER_EMAIL],
+            "subject": f"ТА ТИ ШО — нова заявка ({kind}) від {b.name}",
+            "html": html,
+        }
+        await asyncio.to_thread(resend.Emails.send, params)
+        logger.info(f"Booking notification sent to {OWNER_EMAIL}")
+    except Exception as e:
+        logger.error(f"Resend send failed: {e}")
 
 
 @api_router.get("/admin/bookings")
@@ -294,6 +341,62 @@ async def delete_booking(booking_id: str, _: dict = Depends(require_admin)):
 async def list_reviews():
     items = await db.reviews.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return items
+
+
+class ReviewCreate(BaseModel):
+    author: str
+    text: str
+    rating: float = 5.0
+
+
+@api_router.post("/admin/reviews", response_model=Review)
+async def create_review(payload: ReviewCreate, _: dict = Depends(require_admin)):
+    r = Review(**payload.model_dump())
+    doc = r.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.reviews.insert_one(doc)
+    return r
+
+
+@api_router.delete("/admin/reviews/{review_id}")
+async def delete_review(review_id: str, _: dict = Depends(require_admin)):
+    result = await db.reviews.delete_one({"id": review_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Review not found")
+    return {"ok": True}
+
+
+# ---------------- Site content (About) ----------------
+DEFAULT_ABOUT = {
+    "title": "Місце, де смак зустрічає традицію.",
+    "paragraph1": "ТА ТИ ШО — це місце, де поєднуються традиційні українські рецепти, європейська кухня та сучасна подача. Ми створили простір для сімейного відпочинку, романтичних вечорів, дружніх зустрічей, ділових обідів та святкування важливих подій.",
+    "paragraph2": "У нас затишна атмосфера, великі порції, уважний сервіс і страви, які хочеться замовляти знову.",
+}
+
+
+@api_router.get("/content/about")
+async def get_about():
+    doc = await db.site_content.find_one({"key": "about"}, {"_id": 0})
+    if not doc:
+        return DEFAULT_ABOUT
+    return {k: v for k, v in doc.items() if k != "key"}
+
+
+class AboutUpdate(BaseModel):
+    title: str
+    paragraph1: str
+    paragraph2: str
+
+
+@api_router.put("/admin/content/about")
+async def update_about(payload: AboutUpdate, _: dict = Depends(require_admin)):
+    data = payload.model_dump()
+    await db.site_content.update_one(
+        {"key": "about"},
+        {"$set": {**data, "key": "about"}},
+        upsert=True,
+    )
+    return data
 
 
 # ---------------- Seed ----------------
