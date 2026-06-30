@@ -38,7 +38,30 @@ export default function Admin() {
     catch { toast.error("Не вдалося завантажити меню"); }
   };
 
-  useEffect(() => { if (user?.is_admin) { loadBookings(); loadMenu(); } }, [user]);
+  useEffect(() => { if (user?.is_admin) { loadBookings(); loadMenu(); loadReviews(); loadAbout(); } }, [user]);
+
+  const loadReviews = async () => {
+    try { const { data } = await api.get("/reviews"); setReviews(data); }
+    catch { toast.error("Не вдалося завантажити відгуки"); }
+  };
+  const addReview = async () => {
+    if (!newReview.author || !newReview.text) { toast.error("Заповніть автора і текст"); return; }
+    try { await api.post("/admin/reviews", { ...newReview, rating: Number(newReview.rating) || 5 }); toast.success("Відгук додано"); setNewReview({ author: "", text: "", rating: 5 }); loadReviews(); }
+    catch { toast.error("Помилка"); }
+  };
+  const deleteReview = async (id) => {
+    if (!window.confirm("Видалити відгук?")) return;
+    try { await api.delete(`/admin/reviews/${id}`); toast.success("Видалено"); loadReviews(); }
+    catch { toast.error("Помилка"); }
+  };
+  const loadAbout = async () => {
+    try { const { data } = await api.get("/content/about"); setAbout(data); }
+    catch {}
+  };
+  const saveAbout = async () => {
+    try { await api.put("/admin/content/about", about); toast.success("Збережено"); }
+    catch { toast.error("Помилка"); }
+  };
 
   const setStatus = async (id, status) => {
     try {

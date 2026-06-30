@@ -1,0 +1,22 @@
+{
+  "summary": "Retest after fix. Admin handlers saveAbout/addReview/deleteReview restored; Admin page loads without ReferenceError. Reviews CRUD and About edit-save-propagation verified end-to-end. HeroLogo unified (single Playfair Display, no italic). No regressions on bookings/menu tabs.",
+  "tested_scope": ["frontend", "backend", "auth", "integration"],
+  "passed": [
+    "GET /api/content/about -> 200",
+    "GET /api/reviews -> 200",
+    "Auth: created user_sessions row for tatysho.rest@gmail.com via mongosh; /api/auth/me -> 200; /api/admin/bookings -> 200",
+    "POST /api/admin/reviews with {author,text,rating} -> 200; DELETE /api/admin/reviews/{id} -> 200",
+    "PUT /api/admin/content/about -> 200; GET /api/content/about reflects new values",
+    "Frontend /admin loads (admin-section visible) with no ReferenceError; no JS pageerrors",
+    "Reviews tab: created review via UI (admin-add-review) using 'author' field, then deleted (review-delete-{id})",
+    "About tab: edited about-title/about-p1/about-p2 and saved (about-save). Home page subsequently reflects the new About content",
+    "HeroLogo: single h1 'ТА ТИ ШО' with font-family Playfair Display, font-style normal, no <em>/<i>/italic inside",
+    "Bookings tab and Menu tab open without error (no regressions)"
+  ],
+  "failed": [],
+  "action_items": [],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "retest_needed": false,
+  "full_testing_deferred": true,
+  "notes": "Two benign console 401s observed on home page from auth/me and admin/bookings called pre-login; not blockers. test_credentials.md present and used."
+}
