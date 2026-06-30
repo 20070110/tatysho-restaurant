@@ -33,7 +33,14 @@ Premium minimalist multi-page Ukrainian restaurant website for "ТА ТИ ШО" 
 - Booking form (table/banquet toggle, validation, success state)
 - Login (Emergent Google) + AuthCallback + Admin panel (menu CRUD + bookings status/delete)
 - Branded HTML title, meta description, OG tags
-- 100% backend + frontend tests passed (iteration 1)
+
+## Implemented — Iteration 2
+- Unified Logo component (single Playfair font, gold gradient, NO italic mixing) + Trident + DiamondRibbon ornaments
+- Navbar/Footer/Hero all use the new Logo; subtle vyshyvanka diamond accents inline
+- Resend email integration: every new booking emails OWNER_EMAIL via async non-blocking call
+- Admin tab "Відгуки": list/create/delete reviews
+- Admin tab "Про нас": edit title + 2 paragraphs; Home reads from /api/content/about
+- All tests passing (backend 100%, frontend 100%)
 
 ## Backlog
 - P1: English translation (i18n)
