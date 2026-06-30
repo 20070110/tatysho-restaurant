@@ -46,7 +46,7 @@ export const Logo = ({ size = "md", showTagline = true }) => {
         <DiamondRibbon className={`${sizes.ribbon} hidden sm:block opacity-90 group-hover:opacity-100 transition-opacity`} count={5} />
       </div>
       <div className="flex flex-col leading-none">
-        <span className={`font-serif font-bold tracking-[0.04em] text-gold-gradient ${sizes.text}`}>
+        <span className={`font-display font-bold tracking-[0.06em] text-gold-gradient ${sizes.text}`}>
           ТА ТИ ШО
         </span>
         {showTagline && (
@@ -67,7 +67,7 @@ export const HeroLogo = () => (
       <Trident className="w-8 md:w-10 h-8 md:h-10 text-brand-gold" />
       <DiamondRibbon className="w-24 md:w-32 h-4 md:h-5" count={6} />
     </div>
-    <h1 className="font-serif font-black text-5xl sm:text-6xl md:text-7xl lg:text-[7.5rem] leading-[0.95] tracking-[0.01em] text-gold-gradient whitespace-nowrap">
+    <h1 className="font-display font-bold text-5xl sm:text-6xl md:text-7xl lg:text-[8.5rem] leading-[0.95] tracking-[0.04em] text-gold-gradient whitespace-nowrap" style={{ textShadow: "0 4px 30px rgba(0,0,0,0.7), 0 0 60px rgba(212,175,55,0.25)" }}>
       ТА ТИ ШО
     </h1>
     <div className="mt-6">

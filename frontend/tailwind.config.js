@@ -7,6 +7,7 @@ module.exports = {
       fontFamily: {
         serif: ['"Playfair Display"', 'serif'],
         sans: ['Montserrat', 'system-ui', 'sans-serif'],
+        display: ['Cinzel', '"Playfair Display"', 'serif'],
       },
       colors: {
         background: 'hsl(var(--background))',
