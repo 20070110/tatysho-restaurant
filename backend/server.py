@@ -1,72 +1,391 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, Depends
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
+import uuid
+import httpx
 from pathlib import Path
 from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
 
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
-app = FastAPI()
+ADMIN_EMAILS = {e.strip().lower() for e in os.environ.get('ADMIN_EMAILS', '').split(',') if e.strip()}
 
-# Create a router with the /api prefix
+app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
+# ---------------- Models ----------------
+class MenuItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    category: str
+    name: str
+    description: Optional[str] = ""
+    weight: Optional[str] = ""
+    price: int
+    order: int = 0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+class MenuItemCreate(BaseModel):
+    category: str
+    name: str
+    description: Optional[str] = ""
+    weight: Optional[str] = ""
+    price: int
+    order: int = 0
+
+
+class MenuItemUpdate(BaseModel):
+    category: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    weight: Optional[str] = None
+    price: Optional[int] = None
+    order: Optional[int] = None
+
+
+class Booking(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    type: str = "table"  # "table" or "banquet"
+    name: str
+    phone: str
+    date: Optional[str] = ""
+    time: Optional[str] = ""
+    guests: Optional[int] = 0
+    event_type: Optional[str] = ""  # for banquet
+    comment: Optional[str] = ""
+    status: str = "new"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class BookingCreate(BaseModel):
+    type: str = "table"
+    name: str
+    phone: str
+    date: Optional[str] = ""
+    time: Optional[str] = ""
+    guests: Optional[int] = 0
+    event_type: Optional[str] = ""
+    comment: Optional[str] = ""
+
+
+class Review(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    author: str
+    text: str
+    rating: float = 5.0
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# ---------------- Auth helpers ----------------
+async def get_session_token(request: Request) -> Optional[str]:
+    token = request.cookies.get("session_token")
+    if token:
+        return token
+    auth_header = request.headers.get("Authorization") or request.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        return auth_header.split(" ", 1)[1].strip()
+    return None
+
+
+async def get_current_user(request: Request) -> dict:
+    token = await get_session_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    session = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=401, detail="Invalid session")
+    expires_at = session.get("expires_at")
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at and expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Session expired")
+    user = await db.users.find_one({"user_id": session["user_id"]}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=401, detail="User not found")
+    return user
+
+
+async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return user
+
+
+# ---------------- Auth endpoints ----------------
+@api_router.post("/auth/session")
+async def create_session(request: Request, response: Response):
+    body = await request.json()
+    session_id = body.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id required")
+
+    async with httpx.AsyncClient(timeout=15) as hx:
+        r = await hx.get(
+            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
+            headers={"X-Session-ID": session_id},
+        )
+        if r.status_code != 200:
+            raise HTTPException(status_code=401, detail="Invalid session_id")
+        data = r.json()
+
+    email = (data.get("email") or "").lower()
+    name = data.get("name") or ""
+    picture = data.get("picture") or ""
+    session_token = data.get("session_token")
+    if not session_token or not email:
+        raise HTTPException(status_code=502, detail="Invalid auth response")
+
+    is_admin = email in ADMIN_EMAILS
+
+    existing = await db.users.find_one({"email": email}, {"_id": 0})
+    if existing:
+        user_id = existing["user_id"]
+        await db.users.update_one(
+            {"user_id": user_id},
+            {"$set": {"name": name, "picture": picture, "is_admin": is_admin}},
+        )
+    else:
+        user_id = f"user_{uuid.uuid4().hex[:12]}"
+        await db.users.insert_one({
+            "user_id": user_id,
+            "email": email,
+            "name": name,
+            "picture": picture,
+            "is_admin": is_admin,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        })
+
+    expires_at = datetime.now(timezone.utc) + timedelta(days=7)
+    await db.user_sessions.insert_one({
+        "user_id": user_id,
+        "session_token": session_token,
+        "expires_at": expires_at,
+        "created_at": datetime.now(timezone.utc),
+    })
+
+    response.set_cookie(
+        key="session_token",
+        value=session_token,
+        max_age=7 * 24 * 60 * 60,
+        httponly=True,
+        secure=True,
+        samesite="none",
+        path="/",
+    )
+    return {"user_id": user_id, "email": email, "name": name, "picture": picture, "is_admin": is_admin}
+
+
+@api_router.get("/auth/me")
+async def auth_me(user: dict = Depends(get_current_user)):
+    return {
+        "user_id": user["user_id"],
+        "email": user["email"],
+        "name": user.get("name", ""),
+        "picture": user.get("picture", ""),
+        "is_admin": bool(user.get("is_admin")),
+    }
+
+
+@api_router.post("/auth/logout")
+async def logout(request: Request, response: Response):
+    token = await get_session_token(request)
+    if token:
+        await db.user_sessions.delete_one({"session_token": token})
+    response.delete_cookie("session_token", path="/", samesite="none", secure=True)
+    return {"ok": True}
+
+
+# ---------------- Menu endpoints ----------------
+MENU_CATEGORIES_ORDER = [
+    "Сніданки", "Перші страви", "Салати", "Основні страви", "Мангал", "Закуски",
+]
+
+
+@api_router.get("/menu")
+async def list_menu():
+    items = await db.menu_items.find({}, {"_id": 0}).to_list(2000)
+    items.sort(key=lambda i: (MENU_CATEGORIES_ORDER.index(i["category"]) if i.get("category") in MENU_CATEGORIES_ORDER else 99, i.get("order", 0), i.get("name", "")))
+    return {"categories": MENU_CATEGORIES_ORDER, "items": items}
+
+
+@api_router.post("/menu", response_model=MenuItem)
+async def create_menu_item(payload: MenuItemCreate, _: dict = Depends(require_admin)):
+    item = MenuItem(**payload.model_dump())
+    doc = item.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.menu_items.insert_one(doc)
+    return item
+
+
+@api_router.patch("/menu/{item_id}")
+async def update_menu_item(item_id: str, payload: MenuItemUpdate, _: dict = Depends(require_admin)):
+    update = {k: v for k, v in payload.model_dump().items() if v is not None}
+    if not update:
+        raise HTTPException(status_code=400, detail="No fields to update")
+    result = await db.menu_items.update_one({"id": item_id}, {"$set": update})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Item not found")
+    item = await db.menu_items.find_one({"id": item_id}, {"_id": 0})
+    return item
+
+
+@api_router.delete("/menu/{item_id}")
+async def delete_menu_item(item_id: str, _: dict = Depends(require_admin)):
+    result = await db.menu_items.delete_one({"id": item_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"ok": True}
+
+
+# ---------------- Booking endpoints ----------------
+@api_router.post("/bookings", response_model=Booking)
+async def create_booking(payload: BookingCreate):
+    booking = Booking(**payload.model_dump())
+    doc = booking.model_dump()
+    doc["created_at"] = doc["created_at"].isoformat()
+    await db.bookings.insert_one(doc)
+    return booking
+
+
+@api_router.get("/admin/bookings")
+async def list_bookings(_: dict = Depends(require_admin)):
+    items = await db.bookings.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    return items
+
+
+@api_router.patch("/admin/bookings/{booking_id}")
+async def update_booking_status(booking_id: str, payload: dict, _: dict = Depends(require_admin)):
+    status = payload.get("status")
+    if status not in {"new", "confirmed", "rejected", "done"}:
+        raise HTTPException(status_code=400, detail="Invalid status")
+    result = await db.bookings.update_one({"id": booking_id}, {"$set": {"status": status}})
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    return {"ok": True}
+
+
+@api_router.delete("/admin/bookings/{booking_id}")
+async def delete_booking(booking_id: str, _: dict = Depends(require_admin)):
+    result = await db.bookings.delete_one({"id": booking_id})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    return {"ok": True}
+
+
+# ---------------- Reviews ----------------
+@api_router.get("/reviews")
+async def list_reviews():
+    items = await db.reviews.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return items
+
+
+# ---------------- Seed ----------------
+SEED_MENU = [
+    ("Сніданки", "Шакшука", "Тушковані томати з яйцем, спеціями та зеленню", "320 г", 235),
+    ("Сніданки", "Англійський сніданок", "Яєчня, бекон, ковбаски, гриби, томати, квасоля", "450 г", 350),
+    ("Сніданки", "Панкейки з ягідним та карамельним соусом", "М'які панкейки з домашніми соусами", "280 г", 245),
+    ("Сніданки", "Панкейки з солоною карамеллю та морозивом", "Тёплі панкейки, кулька морозива, солона карамель", "300 г", 320),
+    ("Сніданки", "Панкейки з лососем, сиром та беконом", "Солона версія панкейків з лососем та беконом", "320 г", 295),
+    ("Сніданки", "Сирники з ягідним соусом", "Класичні домашні сирники", "260 г", 270),
+    ("Сніданки", "Сирники з солоною карамеллю", "Сирники з соусом солона карамель", "280 г", 320),
+    ("Сніданки", "Сирники з трьома соусами та лососем", "Трио соусів та слабосолоний лосось", "320 г", 350),
+    ("Сніданки", "Омлет з беконом та сиром", "Пухкий омлет, бекон, твердий сир", "260 г", 270),
+    ("Сніданки", "Брускета з лососем", "Хрустка чіабата, крем-сир, лосось, рукола", "240 г", 410),
+    ("Сніданки", "Брускета з хамоном", "Чіабата, хамон, в'ялені томати, пармезан", "230 г", 305),
+    ("Перші страви", "Грибний крем-суп", "Шовковистий крем-суп з білих грибів", "320 г", 270),
+    ("Перші страви", "Курячий бульйон", "Прозорий курячий бульйон з локшиною", "350 г", 160),
+    ("Перші страви", "Бульйон з фрикадельками", "Бульйон з ніжними м'ясними фрикадельками", "350 г", 190),
+    ("Перші страви", "Борщ зі свинячим ребром", "Класичний український борщ з ребром, пампушками та салом", "400 г", 350),
+    ("Перші страви", "Гаспачо з креветками", "Холодний томатний суп з тигровими креветками", "320 г", 340),
+    ("Перші страви", "Окрошка з куркою", "Холодний літній суп на квасі", "350 г", 230),
+    ("Перші страви", "Окрошка з лососем", "Освіжаюча окрошка зі слабосолоним лососем", "350 г", 270),
+    ("Салати", "Цезар з куркою", "Романо, курка гриль, пармезан, сухарики, соус цезар", "260 г", 295),
+    ("Салати", "Цезар з лососем", "Романо, лосось, пармезан, сухарики, соус цезар", "270 г", 355),
+    ("Салати", "Теплий салат з телятиною", "Мікс салатів, томати чері, телятина, бальзамік", "280 г", 520),
+    ("Салати", "Салат з тигровими креветками", "Мікс зелені, авокадо, тигрові креветки, цитрусова заправка", "270 г", 520),
+    ("Салати", "Грецький салат з фетою", "Огірок, томат, перець, маслини, фета, олія оливкова", "290 г", 320),
+    ("Салати", "Салат з хамоном та сиром камамбер", "Мікс салатів, хамон, камамбер, груша, горіхи", "260 г", 390),
+    ("Основні страви", "Картопляні оладки з лососем", "Хрустка деруни-основа, крем-сир, лосось", "260 г", 340),
+    ("Основні страви", "Картопляні оладки з беконом", "Деруни з хрустким беконом і сметаною", "260 г", 230),
+    ("Основні страви", "Фреш бургер", "Котлета з яловичини, чеддер, томат, соус", "330 г", 320),
+    ("Основні страви", "Бургер з креветкою гриль", "Тигрові креветки, цитрусовий соус, мікс салатів", "320 г", 310),
+    ("Основні страви", "Паста Болоньєзе", "Спагеті з м'ясним соусом болоньєзе", "320 г", 280),
+    ("Основні страви", "Паста Карбонара", "Спагеті з беконом, вершками та пармезаном", "320 г", 280),
+    ("Основні страви", "Паста з морепродуктами", "Спагеті з мікс морепродуктів у вершково-томатному соусі", "330 г", 415),
+    ("Основні страви", "Різото з морепродуктами", "Кремове різото з морепродуктами та пармезаном", "320 г", 460),
+    ("Основні страви", "Деруни", "Хрустки картопляні деруни зі сметаною", "260 г", 250),
+    ("Основні страви", "Картопляне пюре з грибами", "Ніжне пюре з печерицями у вершковому соусі", "300 г", 210),
+    ("Мангал", "Бринза на грилі", "Запечена бринза з томатами та зеленню", "240 г", 320),
+    ("Мангал", "Бургер з курячим стейком", "Соковитий курячий стейк, сир, овочі", "320 г", 330),
+    ("Мангал", "Свинячі ребра", "Свинячі ребра у фірмовому маринаді", "380 г", 500),
+    ("Мангал", "Стейк Рібай", "Соковитий стейк з мармурової яловичини", "300 г", 495),
+    ("Мангал", "Стейк зі свинячої ошийки", "Класичний стейк з ошийки на грилі", "300 г", 399),
+    ("Мангал", "Курячий стейк з пюре", "Філе на грилі з картопляним пюре", "320 г", 310),
+    ("Мангал", "Філе дорадо з овочами гриль", "Дорадо філе з овочами на вугіллі", "320 г", 470),
+    ("Мангал", "Лаваш з сиром", "Хрусткий лаваш з сиром та зеленню", "240 г", 230),
+    ("Мангал", "Аргентинські креветки", "Соковиті креветки на грилі з цитрусом", "260 г", 560),
+    ("Закуски", "Креветки панко", "Креветки в хрусткій паніровці панко", "180 г", 330),
+    ("Закуски", "Картопля фрі", "Хрустка картопля фрі з соусом", "180 г", 140),
+    ("Закуски", "Батат фрі", "Хрустки шматочки солодкого батату", "180 г", 190),
+    ("Закуски", "Сирні палички", "Палички з моцарели в хрусткій паніровці", "180 г", 250),
+    ("Закуски", "Цибулеві кільця", "Кільця цибулі в хрусткій паніровці", "180 г", 140),
+    ("Закуски", "Курячі байтси", "Соковиті курячі шматочки з соусом", "200 г", 230),
+    ("Закуски", "Пивна тарілка", "Асорті закусок до пива", "650 г", 780),
+    ("Закуски", "Курячі палички", "Класичні курячі стрипси з соусом", "200 г", 190),
+    ("Закуски", "М'ясне плато", "Асорті м'ясних деликатесів", "320 г", 450),
+    ("Закуски", "Сирне плато", "Асорті сирів з медом та горіхами", "320 г", 450),
+]
+
+SEED_REVIEWS = [
+    ("Олена К.", "Дуже затишно, неймовірний борщ і обслуговування на висоті. Повернемось!", 5),
+    ("Андрій М.", "Святкували день народження — банкет організували бездоганно.", 5),
+    ("Ірина С.", "Сирники як у бабусі, але подача — преміум. Цезар з лососем — топ.", 4.5),
+    ("Михайло Р.", "Стейк Рібай готують професійно. Атмосфера тепла і камерна.", 5),
+    ("Катерина В.", "Чудовий бізнес-ланч. Швидко, смачно, по-домашньому.", 4),
+    ("Дмитро Л.", "Тераса влітку — кращого місця в Білогородці не знайти.", 4.5),
+]
+
+
+@app.on_event("startup")
+async def seed_database():
+    if await db.menu_items.count_documents({}) == 0:
+        for i, (cat, name, desc, weight, price) in enumerate(SEED_MENU):
+            item = MenuItem(category=cat, name=name, description=desc, weight=weight, price=price, order=i)
+            doc = item.model_dump()
+            doc["created_at"] = doc["created_at"].isoformat()
+            await db.menu_items.insert_one(doc)
+        logger.info(f"Seeded {len(SEED_MENU)} menu items")
+    if await db.reviews.count_documents({}) == 0:
+        for author, text, rating in SEED_REVIEWS:
+            r = Review(author=author, text=text, rating=rating)
+            doc = r.model_dump()
+            doc["created_at"] = doc["created_at"].isoformat()
+            await db.reviews.insert_one(doc)
+        logger.info(f"Seeded {len(SEED_REVIEWS)} reviews")
+
+
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "ТА ТИ ШО API"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
-
-# Include the router in the main app
 app.include_router(api_router)
 
 app.add_middleware(
@@ -77,12 +396,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
